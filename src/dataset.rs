@@ -22,12 +22,19 @@ impl LandmarkDataset {
         let mut paths: Vec<PathBuf> = vec![];
         let mut landmarks: Vec<[[f32; 2]; NUM_LANDMARKS]> = vec![];
 
-        for i in 0..fs::read_dir("data").expect("Couldn't read data dir").count() / 2 {
+        for i in 0..fs::read_dir("data")
+            .expect("Couldn't read data dir")
+            .filter(|entry| {
+                entry.as_ref().is_ok_and(|entry| entry.file_name().to_string_lossy().ends_with("_ldmks.txt"))
+            })
+            .count()
+         {
             let png_path = PathBuf::from(format!("data/{i:06}.png"));
             paths.push(png_path);
             
             let txt_path = PathBuf::from(format!("data/{i:06}_ldmks.txt"));
-            let text_file = fs::read_to_string(txt_path).expect("Failed to open txt file.");
+            let text_file = fs::read_to_string(&txt_path)
+                .unwrap_or_else(|err| panic!("Failed to open {}: {err}", txt_path.display()));
 
             let lines: Vec<[f32; 2]> = text_file
                 .lines()
