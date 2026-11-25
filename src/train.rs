@@ -9,7 +9,7 @@ pub fn loss_fn(output: Tensor<4>, target: Tensor<4>) -> Tensor<1> {
     let target = target.reshape([batch, SX, SY, NUM_LANDMARKS, 3]);
 
     let output_offsets = output.clone().narrow(4, 0, 2);
-    let target_offsets = output.clone().narrow(4, 0, 2);
+    let target_offsets = target.clone().narrow(4, 0, 2);
     let output_conf = sigmoid(output.narrow(4, 2, 1));
     let target_conf = target.narrow(4, 2, 1);
 
