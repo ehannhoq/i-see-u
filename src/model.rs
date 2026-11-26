@@ -1,6 +1,6 @@
 use burn::{
     nn::{
-        BatchNorm, BatchNormConfig, Dropout, DropoutConfig,
+        BatchNorm, BatchNormConfig,
         Relu,
         conv::{Conv2d, Conv2dConfig},
         pool::{MaxPool2d, MaxPool2dConfig},
@@ -18,7 +18,6 @@ pub struct ResidualBlock {
     batchnorm1: BatchNorm,
     conv2: Conv2d,
     batchnorm2: BatchNorm,
-    dropout: Dropout,
     activation: Relu,
     shortcut: Option<(Conv2d, BatchNorm)>,
 }
@@ -28,7 +27,6 @@ impl ResidualBlock {
         let x = self.conv1.forward(input.clone());
         let x = self.batchnorm1.forward(x);
         let x = self.activation.forward(x);
-        let x = self.dropout.forward(x);
         let x = self.conv2.forward(x);
         let x = self.batchnorm2.forward(x);
         
@@ -45,7 +43,6 @@ impl ResidualBlock {
 pub struct ResidualBlockConfig {
     in_channels: usize,
     out_channels: usize,
-    dropout: f64,
 }
 
 impl ResidualBlockConfig {
@@ -70,7 +67,6 @@ impl ResidualBlockConfig {
                 .with_bias(false)
                 .init(device),
             batchnorm2: BatchNormConfig::new(self.out_channels).init(device),
-            dropout: DropoutConfig::new(self.dropout).init(),
             activation: Relu::new(),
             shortcut: if stride == 2 {
                 Some((
@@ -92,7 +88,6 @@ pub struct Model {
     init_conv: Conv2d,
     init_batchnorm: BatchNorm,
     activation: Relu,
-    max_pool: MaxPool2d,
     final_conv: Conv2d,
     blocks: Vec<ResidualBlock>,
 }
@@ -101,33 +96,33 @@ impl Model {
     pub fn new(device: &Device) -> Self {
         let mut blocks: Vec<ResidualBlock> = Vec::new();
 
-        let transition_block = ResidualBlockConfig::new(64, 64, 0.1).init(device);
+        let transition_block = ResidualBlockConfig::new(64, 64).init(device);
         blocks.push(transition_block);
 
         for _ in 0..2 {
-            let block = ResidualBlockConfig::new(64, 64, 0.1).init(device);
+            let block = ResidualBlockConfig::new(64, 64).init(device);
             blocks.push(block);
         }
 
-        let transition_block = ResidualBlockConfig::new(64, 128, 0.1).init(device);
+        let transition_block = ResidualBlockConfig::new(64, 128).init(device);
         blocks.push(transition_block);
 
         for _ in 0..3 {
-            let block = ResidualBlockConfig::new(128, 128, 0.1).init(device);
+            let block = ResidualBlockConfig::new(128, 128).init(device);
             blocks.push(block);
         }
 
-        let transition_block = ResidualBlockConfig::new(128, 256, 0.1).init(device);
+        let transition_block = ResidualBlockConfig::new(128, 256).init(device);
         blocks.push(transition_block);
         for _ in 0..5 {
-            let block = ResidualBlockConfig::new(256, 256, 0.1).init(device);
+            let block = ResidualBlockConfig::new(256, 256).init(device);
             blocks.push(block);
         }
 
-        let transition_block = ResidualBlockConfig::new(256, 512, 0.1).init(device);
+        let transition_block = ResidualBlockConfig::new(256, 512).init(device);
         blocks.push(transition_block);
         for _ in 0..2 {
-            let block = ResidualBlockConfig::new(512, 512, 0.1).init(device);
+            let block = ResidualBlockConfig::new(512, 512).init(device);
             blocks.push(block);
         }
 
@@ -140,10 +135,6 @@ impl Model {
                 .init(device),
             init_batchnorm: BatchNormConfig::new(64).init(device),
             activation: Relu::new(),
-            max_pool: MaxPool2dConfig::new([3, 3])
-                .with_strides([2, 2])
-                .with_padding(nn::PaddingConfig2d::Explicit(1, 1, 1, 1))
-                .init(),
             final_conv: Conv2dConfig::new([512, NUM_LANDMARKS * 3], [1, 1]).init(device),
             blocks,
         }
@@ -155,7 +146,6 @@ impl Model {
         x = self.init_conv.forward(x);
         x = self.init_batchnorm.forward(x);
         x = self.activation.forward(x);
-        x = self.max_pool.forward(x);
 
         for block in &self.blocks {
             x = block.forward(x);
@@ -186,4 +176,27 @@ pub fn encode(landmarks: &[[f32; 2]; NUM_LANDMARKS]) -> Vec<f32> {
     }
 
     target
+}
+
+pub fn decode(output: &[f32]) -> Vec<Option<[f32; 2]>> {
+    (0..NUM_LANDMARKS)
+        .map(|k| {
+            let (cell, conf) = (0..SX * SY)
+                .map(|cell| (cell, output[cell * NUM_LANDMARKS * 3 + k * 3 + 2]))
+                .max_by(|a, b| a.1.total_cmp(&b.1))
+                .unwrap();
+
+            if conf <= 0.0 {
+                return None;
+            }
+
+            let (cx, cy) = (cell / SY, cell % SY);
+            let base = cell * NUM_LANDMARKS * 3 + k * 3;
+
+            Some([
+                (cx as f32 + output[base]) / SX as f32,
+                (cy as f32 + output[base + 1]) / SY as f32,
+            ])
+        })
+        .collect()
 }
