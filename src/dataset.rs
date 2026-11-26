@@ -60,7 +60,7 @@ impl Dataset<DatasetItem> for LandmarkDataset {
     fn get(&self, index: usize) -> std::result::Result<DatasetItem, DatasetError> {
         let mut rng = rand::rng();
 
-        let scale: f32 = rng.random_range(0.5..=1.2);
+        let scale: f32 = rng.random_range(0.5..=0.9);
         let size = (MODEL_INPUT_HEIGHT as f32 * scale) as u32;
 
         let offset_x = rng.random_range((MODEL_INPUT_WIDTH - size as i32).min(0)..=(MODEL_INPUT_WIDTH - size as i32).max(0));
