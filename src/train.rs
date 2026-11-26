@@ -1,4 +1,7 @@
-use burn::{Tensor, data::{dataloader::DataLoaderBuilder, dataset::{Dataset, transform::PartialDataset}}, module::Module, optim::{AdamConfig, GradientsParams}, tensor::{Device, activation::sigmoid}};
+use std::{path::Path, time::Instant};
+
+use burn::{Tensor, data::{dataloader::DataLoaderBuilder, dataset::{Dataset, transform::PartialDataset}}, lr_scheduler::{cosine::CosineAnnealingLrSchedulerConfig, linear::LinearLrSchedulerConfig}, module::Module, optim::{AdamWConfig, GradientsParams}, tensor::{Device, activation::sigmoid}};
+use indicatif::{MultiProgress, ProgressBar};
 
 use crate::{batcher::{LandmarkBatch, LandmarkBatcher}, constants::{NUM_LANDMARKS, SX, SY}, dataset::LandmarkDataset, model::Model};
 
@@ -21,7 +24,7 @@ pub fn loss_fn(output: Tensor<4>, target: Tensor<4>) -> Tensor<1> {
         .sum()
         / num_positive.clone();
     
-    let conf_weight = target_conf.clone().mul_scalar(9.0).add_scalar(1.0);
+    let conf_weight = target_conf.clone().mul_scalar(9.0).add_scalar(0.01);
     let conf_loss = (output_conf - target_conf)
         .powf_scalar(2.0)
         .mul(conf_weight)
@@ -38,8 +41,6 @@ pub fn train(
     learning_rate: f64,
     model_path: &str,
 ) {
-    let device_train = device.autodiff();
-
     let total = LandmarkDataset::new().len();
     let split = total * 9 / 10;
 
@@ -47,21 +48,44 @@ pub fn train(
         .batch_size(batch_size)
         .shuffle(1)
         .num_workers(4)
-        .set_device(device_train.clone())
+        .set_device(device.clone())
         .build(PartialDataset::new(LandmarkDataset::new(), 0, split));
 
     let validation_loader = DataLoaderBuilder::new(LandmarkBatcher::default())
         .batch_size(batch_size)
         .num_workers(4)
-        .set_device(device_train.clone())
+        .set_device(device.clone())
         .build(PartialDataset::new(LandmarkDataset::new(), split, total));
 
-    let mut model = Model::new(&device_train);
-    let mut optim = AdamConfig::new().init();
+    
+    let mut model = Model::new(&device);
+    let mut optim = AdamWConfig::new().init();
+
+    const WARMUP_EPOCHS: usize = 10;
+    let mut warmup_scheduler = LinearLrSchedulerConfig::new(learning_rate * 0.1, learning_rate, WARMUP_EPOCHS).init().expect("Invalid learning rate for warmup scheduler config.");
+    let mut scheduler = CosineAnnealingLrSchedulerConfig::new(learning_rate, num_epochs - WARMUP_EPOCHS).init().expect("Invalid learning rate for scheduler config.");
+
+    let mut best_loss = f32::MAX;
+
+    let mut epochs_without_improvement = 0;
+
+    let progress_bars = MultiProgress::new();
+    let epoch_prog = progress_bars.add(ProgressBar::new(num_epochs as u64));
+
+    let batch_prog = progress_bars.add(ProgressBar::new(0));
+
+    let start_time = Instant::now();
 
     for epoch in 1..=num_epochs {
         let mut train_loss = 0.0f32;
         let mut train_batches = 0;
+
+        let lr = if epoch < WARMUP_EPOCHS { warmup_scheduler.step() } else { scheduler.step() };
+
+        batch_prog.reset();
+        batch_prog.set_length(split.div_ceil(batch_size) as u64);
+
+        epoch_prog.inc(1);
 
         for batch in train_loader.iter().map(Result::unwrap) {
             let LandmarkBatch { features, targets} = batch;
@@ -71,12 +95,17 @@ pub fn train(
             train_batches += 1;
 
             let grads = GradientsParams::from_grads(loss.backward(), &model);
-            model = optim.step(learning_rate, model, grads);
+            model = optim.step(lr.clone(), model, grads);
+            
+            batch_prog.inc(1);
         }
 
         let model_valid = model.valid();
         let mut valid_loss = 0.0f32;
         let mut valid_batches = 0;
+
+        batch_prog.reset();
+        batch_prog.set_length((total - split).div_ceil(batch_size) as u64);
 
         for batch in validation_loader.iter().map(Result::unwrap) {
             let LandmarkBatch { features, targets} = batch;
@@ -84,16 +113,37 @@ pub fn train(
             let loss = loss_fn(model_valid.forward(features), targets);
             valid_loss += loss.clone().into_scalar::<f32>();
             valid_batches += 1;
+
+            batch_prog.inc(1);
         }
 
-        println!(
-            "Epoch {epoch}/{num_epochs} | train loss: {:.5} | validation loss: {:.5}",
-            train_loss / train_batches as f32,
-            valid_loss / valid_batches as f32
-        );
+        train_loss /= train_batches as f32;
+        valid_loss /= valid_batches as f32;
+
+        if valid_loss < best_loss {
+            best_loss = valid_loss;
+            epochs_without_improvement = 0;
+            
+            if epoch > WARMUP_EPOCHS {
+                model.clone().save_file(Path::new(&model_path).join(format!("best"))).expect("Failed to save best model.");
+            }
+        } else {
+            epochs_without_improvement += 1;
+        }
+
+        if epochs_without_improvement > 20 {
+            progress_bars.println(format!("Early stopping at {}: Model failed to improve in {}.", epoch, epochs_without_improvement)).expect("Failed to print early stopping message.");
+            break;
+        }
+
+        progress_bars.println(format!("Epoch {epoch}/{num_epochs} | train loss: {:.5} | validation loss: {:.5}", train_loss, valid_loss)).expect("Failed to print epoch summary.");
     }
 
-    model
-        .save_file(model_path)
-        .expect("Failed to save model.")
+    model.save_file(Path::new(&model_path).join(format!("final"))).expect("Failed to save final model.");
+
+    batch_prog.finish_and_clear();
+    epoch_prog.finish_and_clear();
+
+    let elapsed_time = start_time.elapsed();
+    println!("Training time: {} seconds.", elapsed_time.as_secs());
 }
