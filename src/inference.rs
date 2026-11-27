@@ -9,7 +9,7 @@ use crate::{constants::{MODEL_INPUT_HEIGHT, MODEL_INPUT_WIDTH}, model::{Model, d
 pub fn inference(device: &Device, weights_path: Option<&str>) -> Result<(), cameras::Error> {
     let weight_path = if weights_path.is_some() { weights_path.unwrap() } else { "best" }; 
 
-    let mut model = Model::new(&device)
+    let model = Model::new(&device)
         .valid()
         .try_load_file(format!("model/{weight_path}.bpk"))
         .expect("Failed to load model");
