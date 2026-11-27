@@ -8,12 +8,15 @@ pub mod inference;
 use std::env;
 use burn::tensor::{Device, FloatDType, IntDType};
 
+use crate::train::TrainingConfig;
+
 fn train() {
     let mut device = Device::cuda(0);
     device.configure((FloatDType::BF16, IntDType::I32)).unwrap();
     device = device.autodiff().gradient_checkpointing();
 
-    train::train(device, 150, 32, 1e-3, "model/");
+    let config = TrainingConfig { device: device, max_epochs: 150, warmup_epochs: 10, patience_epochs: 20, batch_size: 32, learning_rate: 1e-3, save_path: "model/".to_string() };
+    train::train(config);
 }
 
 fn inference(weights_path: Option<&str>) {
