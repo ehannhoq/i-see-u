@@ -3,7 +3,6 @@ use burn::{
         BatchNorm, BatchNormConfig,
         Relu,
         conv::{Conv2d, Conv2dConfig},
-        pool::{MaxPool2d, MaxPool2dConfig},
     },
     prelude::*,
 };
