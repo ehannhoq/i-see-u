@@ -124,9 +124,8 @@ pub fn train(
             best_loss = valid_loss;
             epochs_without_improvement = 0;
             
-            if epoch > WARMUP_EPOCHS {
-                model.clone().save_file(Path::new(&model_path).join(format!("best"))).expect("Failed to save best model.");
-            }
+            progress_bars.println(format!("New best improvement: {} at epoch {}. Saving model.", best_loss, epoch)).expect("Failed to print best model message.");
+            model.clone().save_file(Path::new(&model_path).join(format!("best"))).expect("Failed to save best model.");
         } else {
             epochs_without_improvement += 1;
         }
