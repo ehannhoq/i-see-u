@@ -65,9 +65,8 @@ pub fn train(config: TrainingConfig) {
     let mut model = Model::new(&config.device);
     let mut optim = AdamWConfig::new().init();
 
-    const WARMUP_EPOCHS: usize = 10;
-    let mut warmup_scheduler = LinearLrSchedulerConfig::new(config.learning_rate * 0.1, config.learning_rate, WARMUP_EPOCHS).init().expect("Invalid learning rate for warmup scheduler config.");
-    let mut scheduler = CosineAnnealingLrSchedulerConfig::new(config.learning_rate, config.max_epochs - WARMUP_EPOCHS).init().expect("Invalid learning rate for scheduler config.");
+    let mut warmup_scheduler = LinearLrSchedulerConfig::new(config.learning_rate * 0.1, config.learning_rate, config.warmup_epochs).init().expect("Invalid learning rate for warmup scheduler config.");
+    let mut scheduler = CosineAnnealingLrSchedulerConfig::new(config.learning_rate, config.max_epochs - config.warmup_epochs).init().expect("Invalid learning rate for scheduler config.");
 
     let mut best_loss = f32::MAX;
 
@@ -90,7 +89,7 @@ pub fn train(config: TrainingConfig) {
         let mut train_loss = 0.0f32;
         let mut train_batches = 0;
 
-        let lr = if epoch < WARMUP_EPOCHS { warmup_scheduler.step() } else { scheduler.step() };
+        let lr = if epoch < config.warmup_epochs { warmup_scheduler.step() } else { scheduler.step() };
 
         batch_prog.reset();
         batch_prog.set_length(split.div_ceil(config.batch_size) as u64);
