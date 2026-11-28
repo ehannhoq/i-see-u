@@ -118,10 +118,8 @@ impl Model {
             blocks.push(block);
         }
 
-        let transition_block = ResidualBlockConfig::new(256, 512).init(device);
-        blocks.push(transition_block);
-        for _ in 0..2 {
-            let block = ResidualBlockConfig::new(512, 512).init(device);
+        for _ in 0..3 {
+            let block = ResidualBlockConfig::new(256, 256).init(device);
             blocks.push(block);
         }
 
@@ -134,7 +132,7 @@ impl Model {
                 .init(device),
             init_batchnorm: BatchNormConfig::new(64).init(device),
             activation: Relu::new(),
-            final_conv: Conv2dConfig::new([512, NUM_LANDMARKS * 3], [1, 1]).init(device),
+            final_conv: Conv2dConfig::new([256, NUM_LANDMARKS * 3], [1, 1]).init(device),
             blocks,
         }
     }
@@ -167,11 +165,21 @@ pub fn encode(landmarks: &[[f32; 2]; NUM_LANDMARKS]) -> Vec<f32> {
         let cx = ((x * SX as f32) as usize).min(SX - 1);
         let cy = ((y * SY as f32) as usize).min(SY - 1);
 
-        let base = (cx * SY + cy) * NUM_LANDMARKS * 3 + k * 3;
+        for dx in -1..=1_i32 {
+            for dy in -1..=1_i32 {
+                let nx = cx as i32 + dx;
+                let ny = cy as i32 + dy;
+                if nx < 0 || ny < 0 || nx >= SX as i32 || ny >= SY as i32 {
+                    continue;
+                }
 
-        target[base] = x * SX as f32 - cx as f32;
-        target[base + 1] = y * SY as f32 - cy as f32;
-        target[base + 2] = 1.0;
+                let base = (nx as usize * SY + ny as usize) * NUM_LANDMARKS * 3 + k * 3;
+
+                target[base] = x * SX as f32 - nx as f32;
+                target[base + 1] = y * SY as f32 - ny as f32;
+                target[base + 2] = if dx == 0 && dy == 0 { 1.0 } else { 0.5 };
+            }
+        }
     }
 
     target
