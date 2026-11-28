@@ -3,6 +3,7 @@ use std::{path::PathBuf, fs};
 use burn::data::dataset::{Dataset, DatasetError};
 use image::imageops::FilterType;
 use rand::RngExt;
+use rayon::prelude::*;
 
 use crate::{constants::{MODEL_INPUT_HEIGHT, MODEL_INPUT_WIDTH, NUM_LANDMARKS}, model::encode};
 
@@ -19,35 +20,39 @@ pub struct LandmarkDataset {
 
 impl LandmarkDataset {
     pub fn new() -> Self {
-        let mut paths: Vec<PathBuf> = vec![];
-        let mut landmarks: Vec<[[f32; 2]; NUM_LANDMARKS]> = vec![];
-
-        for i in 0..fs::read_dir("data")
+        let (paths, landmarks): (Vec<PathBuf>, Vec<[[f32; 2]; NUM_LANDMARKS]>) = (0..fs::read_dir("data")
             .expect("Couldn't read data dir")
             .filter(|entry| {
                 entry.as_ref().is_ok_and(|entry| entry.file_name().to_string_lossy().ends_with("_ldmks.txt"))
             })
-            .count()
-         {
-            let png_path = PathBuf::from(format!("data/{i:06}.png"));
-            paths.push(png_path);
-            
-            let txt_path = PathBuf::from(format!("data/{i:06}_ldmks.txt"));
-            let text_file = fs::read_to_string(&txt_path)
-                .unwrap_or_else(|err| panic!("Failed to open {}: {err}", txt_path.display()));
+            .count())
+            .into_par_iter()
+            .map(|i| {
+                let png_path = PathBuf::from(format!("data/{i:06}.png"));
 
-            let lines: Vec<[f32; 2]> = text_file
-                .lines()
-                .map(|line| {
-                    let coords: Vec<f32> = line.split_whitespace().map(|str| str.parse().unwrap()).collect();
-                    coords.try_into().expect("Landmark must be two coordinates")
-                })
-                .collect();
+                let txt_path = PathBuf::from(format!("data/{i:06}_ldmks.txt"));
+                let text_file = fs::read_to_string(&txt_path)
+                    .unwrap_or_else(|err| panic!("Failed to open {}: {err}", txt_path.display()));
 
-            let landmarks_count = lines.len();
+                let lines: Vec<[f32; 2]> = text_file
+                    .lines()
+                    .map(|line| {
+                        let coords: Vec<f32> = line.split_whitespace().map(|str| str.parse().unwrap()).collect();
+                        coords.try_into().expect("Landmark must be two coordinates")
+                    })
+                    .collect();
 
-            landmarks.push(lines.try_into().expect(&format!("File must contain {NUM_LANDMARKS} landmarks, has {landmarks_count}").to_string()));
-        }
+                let landmarks_count = lines.len();
+
+                // `unwrap_or_else` builds the error message only on failure. The original
+                // `expect(&format!(..))` allocated that string on every iteration.
+                let points: [[f32; 2]; NUM_LANDMARKS] = lines
+                    .try_into()
+                    .unwrap_or_else(|_| panic!("File must contain {NUM_LANDMARKS} landmarks, has {landmarks_count}"));
+
+                (png_path, points)
+            })
+            .unzip();
 
         Self {
             paths,
