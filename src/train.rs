@@ -1,4 +1,4 @@
-use std::{path::Path, time::Instant};
+use std::{path::Path, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::Instant};
 
 use burn::{Tensor, data::{dataloader::DataLoaderBuilder, dataset::{Dataset, transform::PartialDataset}}, lr_scheduler::{cosine::CosineAnnealingLrSchedulerConfig, linear::LinearLrSchedulerConfig}, module::Module, optim::{AdamWConfig, GradientsParams}, tensor::{Device, activation::sigmoid}};
 use indicatif::{MultiProgress, ProgressBar};
@@ -80,6 +80,12 @@ pub fn train(config: TrainingConfig) {
 
     let start_time = Instant::now();
 
+    let interrupted = Arc::new(AtomicBool::new(false));
+    ctrlc::set_handler({
+        let interrupted = interrupted.clone();
+        move || interrupted.store(true, Ordering::SeqCst)
+    }).expect("Failed to set Ctrl+C handler.");
+
     for epoch in 1..=config.max_epochs {
         let mut train_loss = 0.0f32;
         let mut train_batches = 0;
@@ -92,6 +98,10 @@ pub fn train(config: TrainingConfig) {
         epoch_prog.inc(1);
 
         for batch in train_loader.iter().map(Result::unwrap) {
+            if interrupted.load(Ordering::SeqCst) {
+                break;
+            }
+
             let LandmarkBatch { features, targets} = batch;
 
             let loss = loss_fn(model.forward(features), targets);
@@ -102,6 +112,11 @@ pub fn train(config: TrainingConfig) {
             model = optim.step(lr.clone(), model, grads);
             
             batch_prog.inc(1);
+        }
+
+        if interrupted.load(Ordering::SeqCst) {
+            progress_bars.println(format!("Interrupted at epoch {epoch}. Saving final model.")).expect("Failed to print interrupt message.");
+            break;
         }
 
         let model_valid = model.valid();
