@@ -13,9 +13,9 @@ use crate::train::TrainingConfig;
 fn train() {
     let mut device = Device::cuda(0);
     device.configure((FloatDType::BF16, IntDType::I32)).unwrap();
-    device = device.autodiff().gradient_checkpointing();
+    device = device.autodiff();
 
-    let config = TrainingConfig { device: device, max_epochs: 150, warmup_epochs: 10, patience_epochs: 20, batch_size: 32, learning_rate: 1e-3, save_path: "model/".to_string() };
+    let config = TrainingConfig { device: device, max_epochs: 75, warmup_epochs: 7, patience_epochs: 7, batch_size: 32, learning_rate: 1e-3, save_path: "model/".to_string() };
     train::train(config);
 }
 

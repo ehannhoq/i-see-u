@@ -29,14 +29,14 @@ pub fn loss_fn(output: Tensor<4>, target: Tensor<4>) -> Tensor<1> {
     let num_positive = target_conf.clone().sum().clamp_min(1.0);
 
     let offset_loss = (output_offsets - target_offsets)
-        .powf_scalar(2.0)
+        .square()
         .mul(target_conf.clone())
         .sum()
         / num_positive.clone();
     
     let conf_weight = target_conf.clone().mul_scalar(9.0).add_scalar(0.01);
     let conf_loss = (output_conf - target_conf)
-        .powf_scalar(2.0)
+        .square()
         .mul(conf_weight)
         .sum()
         / num_positive;
@@ -45,7 +45,9 @@ pub fn loss_fn(output: Tensor<4>, target: Tensor<4>) -> Tensor<1> {
 }
 
 pub fn train(config: TrainingConfig) {
-    let total = LandmarkDataset::new().len();
+    let dataset = Arc::new(LandmarkDataset::new());
+
+    let total = dataset.len();
     let split = total * 9 / 10;
 
     let train_loader = DataLoaderBuilder::new(LandmarkBatcher::default())
@@ -53,13 +55,13 @@ pub fn train(config: TrainingConfig) {
         .shuffle(1)
         .num_workers(4)
         .set_device(config.device.clone())
-        .build(PartialDataset::new(LandmarkDataset::new(), 0, split));
+        .build(PartialDataset::new(dataset.clone(), 0, split));
 
     let validation_loader = DataLoaderBuilder::new(LandmarkBatcher::default())
         .batch_size(config.batch_size)
         .num_workers(4)
         .set_device(config.device.clone())
-        .build(PartialDataset::new(LandmarkDataset::new(), split, total));
+        .build(PartialDataset::new(dataset, split, total));
 
     
     let mut model = Model::new(&config.device);
@@ -86,16 +88,15 @@ pub fn train(config: TrainingConfig) {
     }).expect("Failed to set Ctrl+C handler.");
 
     for epoch in 1..=config.max_epochs {
-        let mut train_loss = 0.0f32;
-        let mut train_batches = 0;
-
         let lr = if epoch < config.warmup_epochs { warmup_scheduler.step() } else { scheduler.step() };
-
+        
         batch_prog.reset();
         batch_prog.set_length(split.div_ceil(config.batch_size) as u64);
-
+        
         epoch_prog.inc(1);
-
+        
+        let mut train_loss = Tensor::<1>::zeros([1], &config.device);
+        
         for batch in train_loader.iter().map(Result::unwrap) {
             if interrupted.load(Ordering::SeqCst) {
                 break;
@@ -104,8 +105,7 @@ pub fn train(config: TrainingConfig) {
             let LandmarkBatch { features, targets} = batch;
 
             let loss = loss_fn(model.forward(features), targets);
-            train_loss += loss.clone().into_scalar::<f32>();
-            train_batches += 1;
+            train_loss = train_loss + loss.clone().detach();
 
             let grads = GradientsParams::from_grads(loss.backward(), &model);
             model = optim.step(lr.clone(), model, grads);
@@ -118,9 +118,10 @@ pub fn train(config: TrainingConfig) {
             break;
         }
 
+        let train_loss = train_loss.div_scalar(batch_prog.position() as f32).into_scalar::<f32>();
+
         let model_valid = model.valid();
-        let mut valid_loss = 0.0f32;
-        let mut valid_batches = 0;
+        let mut val_loss = Tensor::<1>::zeros([1], &config.device);
 
         batch_prog.reset();
         batch_prog.set_length((total - split).div_ceil(config.batch_size) as u64);
@@ -129,17 +130,17 @@ pub fn train(config: TrainingConfig) {
             let LandmarkBatch { features, targets} = batch;
 
             let loss = loss_fn(model_valid.forward(features), targets);
-            valid_loss += loss.clone().into_scalar::<f32>();
-            valid_batches += 1;
+            val_loss = val_loss + loss.clone().detach();
 
             batch_prog.inc(1);
         }
 
-        train_loss /= train_batches as f32;
-        valid_loss /= valid_batches as f32;
+        let val_loss = val_loss.div_scalar(batch_prog.position() as f32).into_scalar::<f32>();
 
-        if valid_loss < best_loss {
-            best_loss = valid_loss;
+        drop(model_valid);
+
+        if val_loss < best_loss {
+            best_loss = val_loss;
             epochs_without_improvement = 0;
             
             progress_bars.println(format!("New best improvement: {} at epoch {}. Saving model.", best_loss, epoch)).expect("Failed to print best model message.");
@@ -153,7 +154,7 @@ pub fn train(config: TrainingConfig) {
             break;
         }
 
-        progress_bars.println(format!("Epoch {epoch}/{} | train loss: {:.5} | validation loss: {:.5}", config.max_epochs, train_loss, valid_loss)).expect("Failed to print epoch summary.");
+        progress_bars.println(format!("Epoch {epoch}/{} | train loss: {:.5} | validation loss: {:.5}", config.max_epochs, train_loss, val_loss)).expect("Failed to print epoch summary.");
     }
 
     model.save_file(Path::new(&config.save_path).join(format!("final"))).expect("Failed to save final model.");

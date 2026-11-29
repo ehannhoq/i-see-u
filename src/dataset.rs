@@ -5,7 +5,7 @@ use image::imageops::FilterType;
 use rand::RngExt;
 use rayon::prelude::*;
 
-use crate::{constants::{MODEL_INPUT_HEIGHT, MODEL_INPUT_WIDTH, NUM_LANDMARKS}, model::encode};
+use crate::{constants::{MODEL_INPUT_HEIGHT, MODEL_INPUT_WIDTH, NUM_LANDMARKS} };
 
 #[derive(Clone, Debug)]
 pub struct DatasetItem {
@@ -98,7 +98,7 @@ impl Dataset<DatasetItem> for LandmarkDataset {
             landmark[1] = (landmark[1] / 512.0 * size as f32 + offset_y as f32) / MODEL_INPUT_HEIGHT as f32;
         }
 
-        Ok(DatasetItem { features, landmarks: encode(&landmarks) })
+        Ok(DatasetItem { features, landmarks: landmarks.into_iter().flatten().collect() })
     }
 
     fn len(&self) -> usize {

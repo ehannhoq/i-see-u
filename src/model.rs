@@ -152,37 +152,35 @@ impl Model {
     }
 }
 
+pub fn encode(landmarks: Tensor<3>, device: &Device) -> Tensor<4> {
+    let [batch, _, _] = landmarks.dims();
 
+    let px = landmarks.clone().slice([0..batch, 0..NUM_LANDMARKS, 0..1])
+        .reshape([batch, 1, 1, NUM_LANDMARKS]);
+    let py = landmarks.clone().slice([0..batch, 0..NUM_LANDMARKS, 1..2])
+        .reshape([batch, 1, 1, NUM_LANDMARKS]);
 
-pub fn encode(landmarks: &[[f32; 2]; NUM_LANDMARKS]) -> Vec<f32> {
-    let mut target = vec![0.0; SX * SY * NUM_LANDMARKS * 3];
+    let inside = px.clone().greater_equal_elem(0.0).int().mul(px.clone().lower_elem(1.0).int())
+        .mul(py.clone().greater_equal_elem(0.0).int()).mul(py.clone().lower_elem(1.0).int()).float();
 
-    for (k, [x, y]) in landmarks.iter().enumerate() {
-        if !(0.0..1.0).contains(x) || !(0.0..1.0).contains(y) {
-            continue;
-        }
-        
-        let cx = ((x * SX as f32) as usize).min(SX - 1);
-        let cy = ((y * SY as f32) as usize).min(SY - 1);
+    let px = px.mul_scalar(SX as f32);
+    let py = py.mul_scalar(SY as f32);
 
-        for dx in -1..=1_i32 {
-            for dy in -1..=1_i32 {
-                let nx = cx as i32 + dx;
-                let ny = cy as i32 + dy;
-                if nx < 0 || ny < 0 || nx >= SX as i32 || ny >= SY as i32 {
-                    continue;
-                }
+    let gx = Tensor::<1, Int>::arange(0..SX as i64, device).float().reshape([1, SX, 1, 1]);
+    let gy = Tensor::<1, Int>::arange(0..SY as i64, device).float().reshape([1, 1, SY, 1]);
 
-                let base = (nx as usize * SY + ny as usize) * NUM_LANDMARKS * 3 + k * 3;
+    let dx = gx.clone() - px.clone().floor().clamp_max((SX - 1) as f32);
+    let dy = gy.clone() - py.clone().floor().clamp_max((SY - 1) as f32);
+    
+    let mask = dx.clone().abs().lower_equal_elem(1.0).float()
+        * dy.clone().abs().lower_equal_elem(1.0).float() * inside;
 
-                target[base] = x * SX as f32 - nx as f32;
-                target[base + 1] = y * SY as f32 - ny as f32;
-                target[base + 2] = if dx == 0 && dy == 0 { 1.0 } else { 0.5 };
-            }
-        }
-    }
+    let off_x = (px - gx) * mask.clone();
+    let off_y = (py - gy) * mask.clone();
+    let conf = (dx.abs() + dy.abs()).clamp_max(1.0).mul_scalar(-0.5).add_scalar(1.0) * mask;
 
-    target
+    Tensor::stack::<5>(vec![off_x, off_y, conf], 4)
+        .reshape([batch, SX, SY, NUM_LANDMARKS * 3])
 }
 
 pub fn decode(output: &[f32]) -> Vec<Option<[f32; 2]>> {
