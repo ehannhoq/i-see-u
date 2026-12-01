@@ -10,6 +10,7 @@ pub struct TrainingConfig {
     pub max_epochs: usize,
     pub warmup_epochs: usize,
     pub patience_epochs: usize,
+    pub min_delta: f32,
     pub batch_size: usize,
     pub learning_rate: f64,
     pub save_path: String,
@@ -59,7 +60,7 @@ pub fn train(config: TrainingConfig) {
 
     let validation_loader = DataLoaderBuilder::new(LandmarkBatcher::default())
         .batch_size(config.batch_size)
-        .num_workers(4)
+        .num_workers(2)
         .set_device(config.device.clone())
         .build(PartialDataset::new(dataset, split, total));
 
@@ -79,6 +80,25 @@ pub fn train(config: TrainingConfig) {
 
     let batch_prog = progress_bars.add(ProgressBar::new(0));
 
+    let mut start_epoch = 1;
+
+    if std::fs::exists(Path::new(&config.save_path).join("recent_state")).unwrap() {
+        model = model.load_file(Path::new(&config.save_path).join("recent"));
+        optim = optim.load(Path::new(&config.save_path).join("recent_optim")).expect("Failed to load recent optimizer state.");
+
+        let state = std::fs::read_to_string(Path::new(&config.save_path).join("recent_state")).expect("Failed to read recent state.");
+        let mut fields = state.split_whitespace();
+
+        start_epoch = fields.next().expect("Missing epoch in 'recent state'").parse::<usize>().expect("Invalid epoch in 'recent state'");
+        best_loss = fields.next().expect("Missing best loss in 'recent state'").parse::<f32>().expect("Invalid best loss in 'recent state'");
+
+        for epoch in 1..start_epoch {
+            let _ = if epoch < config.warmup_epochs { warmup_scheduler.step() } else { scheduler.step() };
+        }
+
+        epoch_prog.set_position((start_epoch - 1) as u64);
+    }
+
     let start_time = Instant::now();
 
     let interrupted = Arc::new(AtomicBool::new(false));
@@ -87,15 +107,15 @@ pub fn train(config: TrainingConfig) {
         move || interrupted.store(true, Ordering::SeqCst)
     }).expect("Failed to set Ctrl+C handler.");
 
-    for epoch in 1..=config.max_epochs {
+    for epoch in start_epoch..=config.max_epochs {
         let lr = if epoch < config.warmup_epochs { warmup_scheduler.step() } else { scheduler.step() };
         
         batch_prog.reset();
         batch_prog.set_length(split.div_ceil(config.batch_size) as u64);
         
         epoch_prog.inc(1);
-        
-        let mut train_loss = Tensor::<1>::zeros([1], &config.device);
+
+        let mut train_loss = 0.0f32;
         
         for batch in train_loader.iter().map(Result::unwrap) {
             if interrupted.load(Ordering::SeqCst) {
@@ -105,7 +125,7 @@ pub fn train(config: TrainingConfig) {
             let LandmarkBatch { features, targets} = batch;
 
             let loss = loss_fn(model.forward(features), targets);
-            train_loss = train_loss + loss.clone().detach();
+            train_loss += loss.clone().detach().into_scalar::<f32>();
 
             let grads = GradientsParams::from_grads(loss.backward(), &model);
             model = optim.step(lr.clone(), model, grads);
@@ -114,14 +134,21 @@ pub fn train(config: TrainingConfig) {
         }
 
         if interrupted.load(Ordering::SeqCst) {
-            progress_bars.println(format!("Interrupted at epoch {epoch}. Saving final model.")).expect("Failed to print interrupt message.");
+            progress_bars.println(format!("Interrupted at epoch {epoch}. Saving model.")).expect("Failed to print interrupt message.");
+
+            std::fs::write(
+                Path::new(&config.save_path).join("recent_state"),
+                format!("{epoch} {best_loss}"),
+            ).expect("Failed to save recent state.");
             break;
         }
 
-        let train_loss = train_loss.div_scalar(batch_prog.position() as f32).into_scalar::<f32>();
+        config.device.memory_cleanup();
+
+        train_loss /= batch_prog.position() as f32;
 
         let model_valid = model.valid();
-        let mut val_loss = Tensor::<1>::zeros([1], &config.device);
+        let mut val_loss = 0.0f32;
 
         batch_prog.reset();
         batch_prog.set_length((total - split).div_ceil(config.batch_size) as u64);
@@ -130,21 +157,21 @@ pub fn train(config: TrainingConfig) {
             let LandmarkBatch { features, targets} = batch;
 
             let loss = loss_fn(model_valid.forward(features), targets);
-            val_loss = val_loss + loss.clone().detach();
+            val_loss += loss.clone().detach().into_scalar::<f32>();
 
             batch_prog.inc(1);
         }
 
-        let val_loss = val_loss.div_scalar(batch_prog.position() as f32).into_scalar::<f32>();
+        val_loss /= batch_prog.position() as f32;
 
         drop(model_valid);
 
-        if val_loss < best_loss {
+        if best_loss - val_loss > config.min_delta {
             best_loss = val_loss;
             epochs_without_improvement = 0;
             
             progress_bars.println(format!("New best improvement: {} at epoch {}. Saving model.", best_loss, epoch)).expect("Failed to print best model message.");
-            model.clone().save_file(Path::new(&config.save_path).join(format!("best"))).expect("Failed to save best model.");
+            model.clone().save_file(Path::new(&config.save_path).join("best")).expect("Failed to save best model.");
         } else {
             epochs_without_improvement += 1;
         }
@@ -153,11 +180,21 @@ pub fn train(config: TrainingConfig) {
             progress_bars.println(format!("Early stopping at {}: Model failed to improve in {}.", epoch, epochs_without_improvement)).expect("Failed to print early stopping message.");
             break;
         }
+        
+        config.device.memory_cleanup();
 
         progress_bars.println(format!("Epoch {epoch}/{} | train loss: {:.5} | validation loss: {:.5}", config.max_epochs, train_loss, val_loss)).expect("Failed to print epoch summary.");
     }
 
-    model.save_file(Path::new(&config.save_path).join(format!("final"))).expect("Failed to save final model.");
+    model.save_file(Path::new(&config.save_path).join("recent")).expect("Failed to save recent model.");
+
+    if interrupted.load(Ordering::SeqCst) {
+        optim.save(Path::new(&config.save_path).join("recent_optim")).expect("Failed to save recent optimizer state");
+    }
+    else {
+        let _ = std::fs::remove_file(Path::new(&config.save_path).join("recent_state"));
+        let _ = std::fs::remove_file(Path::new(&config.save_path).join("recent_optim"));
+    }
 
     batch_prog.finish_and_clear();
     epoch_prog.finish_and_clear();
