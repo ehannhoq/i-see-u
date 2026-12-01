@@ -2,7 +2,7 @@ use burn::{
 data::dataloader::batcher::Batcher, prelude::*,
 };
 
-use crate::{constants::{MODEL_INPUT_HEIGHT, MODEL_INPUT_WIDTH, NUM_LANDMARKS, SX, SY}, dataset::DatasetItem, model::encode};
+use crate::{constants::{MODEL_INPUT_HEIGHT, MODEL_INPUT_WIDTH, NUM_LANDMARKS}, dataset::DatasetItem, model::encode};
 
 #[derive(Clone, Default)]
 pub struct LandmarkBatcher { }
