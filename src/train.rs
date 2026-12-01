@@ -81,6 +81,7 @@ pub fn train(config: TrainingConfig) {
     let batch_prog = progress_bars.add(ProgressBar::new(0));
 
     let mut start_epoch = 1;
+    let mut previously_elapsed_time: u64 = 0;
 
     if std::fs::exists(Path::new(&config.save_path).join("recent_state")).unwrap() {
         model = model.load_file(Path::new(&config.save_path).join("recent"));
@@ -91,6 +92,7 @@ pub fn train(config: TrainingConfig) {
 
         start_epoch = fields.next().expect("Missing epoch in 'recent state'").parse::<usize>().expect("Invalid epoch in 'recent state'");
         best_loss = fields.next().expect("Missing best loss in 'recent state'").parse::<f32>().expect("Invalid best loss in 'recent state'");
+        previously_elapsed_time = fields.next().expect("Missing previously elapsed time in 'recent state'").parse::<u64>().expect("Invalid previously elapsed time in 'recent state'");
 
         for epoch in 1..start_epoch {
             let _ = if epoch < config.warmup_epochs { warmup_scheduler.step() } else { scheduler.step() };
@@ -135,10 +137,11 @@ pub fn train(config: TrainingConfig) {
 
         if interrupted.load(Ordering::SeqCst) {
             progress_bars.println(format!("Interrupted at epoch {epoch}. Saving model.")).expect("Failed to print interrupt message.");
-
+            
+            let elapsed_time = previously_elapsed_time + start_time.elapsed().as_secs();
             std::fs::write(
                 Path::new(&config.save_path).join("recent_state"),
-                format!("{epoch} {best_loss}"),
+                format!("{epoch} {best_loss} {elapsed_time}"),
             ).expect("Failed to save recent state.");
             break;
         }
@@ -199,6 +202,6 @@ pub fn train(config: TrainingConfig) {
     batch_prog.finish_and_clear();
     epoch_prog.finish_and_clear();
 
-    let elapsed_time = start_time.elapsed();
-    println!("Training time: {} seconds.", elapsed_time.as_secs());
+    let elapsed_time = start_time.elapsed().as_secs() + previously_elapsed_time;
+    println!("Training time: {} seconds.", elapsed_time);
 }
