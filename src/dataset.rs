@@ -65,7 +65,7 @@ impl Dataset<DatasetItem> for LandmarkDataset {
     fn get(&self, index: usize) -> std::result::Result<DatasetItem, DatasetError> {
         let mut rng = rand::rng();
 
-        let scale: f32 = rng.random_range(0.5..=0.9);
+        let scale: f32 = rng.random_range(0.6..=1.3);
         let size = (MODEL_INPUT_HEIGHT as f32 * scale) as u32;
 
         let offset_x = rng.random_range((MODEL_INPUT_WIDTH - size as i32).min(0)..=(MODEL_INPUT_WIDTH - size as i32).max(0));
@@ -80,10 +80,9 @@ impl Dataset<DatasetItem> for LandmarkDataset {
         for y in 0..MODEL_INPUT_HEIGHT as u32 {
             for x in 0..MODEL_INPUT_WIDTH as u32 {
                 let pixel = rgb.get_pixel(
-                    x.saturating_sub(offset_x as u32).min(size - 1),
-                    y.saturating_sub(offset_y as u32).min(size - 1)
+                    (x as i32 - offset_x).clamp(0, size as i32 - 1) as u32,
+                    (y as i32 - offset_y).clamp(0, size as i32 - 1) as u32
                 );
-
                 for channel in 0..3 {
                     features[channel * MODEL_INPUT_WIDTH as usize * MODEL_INPUT_HEIGHT as usize
                                     + y as usize * MODEL_INPUT_WIDTH as usize + x as usize]
