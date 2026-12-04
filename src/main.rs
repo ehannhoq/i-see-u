@@ -15,7 +15,7 @@ fn train() {
     device.configure((FloatDType::BF16, IntDType::I32)).unwrap();
     device = device.autodiff().gradient_checkpointing();
     
-    let config = TrainingConfig { device: device, max_epochs: 75, warmup_epochs: 7, patience_epochs: 7, min_delta: 0.001, batch_size: 32, learning_rate: 1e-3, save_path: "model/".to_string() };
+    let config = TrainingConfig { device: device, max_epochs: 80, warmup_epochs: 8, patience_epochs: 7, min_delta: 0.001, batch_size: 16, learning_rate: 1e-3, save_path: "model/".to_string() };
     train::train(config);
 }
 
