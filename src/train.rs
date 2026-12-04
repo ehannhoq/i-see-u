@@ -208,7 +208,7 @@ pub fn train(config: TrainingConfig) {
     }
     else {
         let _ = std::fs::remove_file(Path::new(&config.save_path).join("recent_state"));
-        let _ = std::fs::remove_file(Path::new(&config.save_path).join("recent_optim"));
+        let _ = std::fs::remove_file(Path::new(&config.save_path).join("recent_optim.bpk"));
     }
 
     batch_prog.finish_and_clear();
