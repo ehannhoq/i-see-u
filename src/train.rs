@@ -1,6 +1,6 @@
 use std::{path::Path, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::Instant};
 
-use burn::{Tensor, data::{dataloader::DataLoaderBuilder, dataset::{Dataset, transform::PartialDataset}}, lr_scheduler::{cosine::CosineAnnealingLrSchedulerConfig, linear::LinearLrSchedulerConfig}, module::Module, optim::{AdamWConfig, GradientsParams}, tensor::{Device, activation::sigmoid}};
+use burn::{Tensor, data::{dataloader::DataLoaderBuilder, dataset::{Dataset, transform::PartialDataset}}, lr_scheduler::{cosine::CosineAnnealingLrSchedulerConfig, linear::LinearLrSchedulerConfig}, module::Module, optim::{AdamWConfig, GradientsParams}, tensor::{Device, TensorData, activation::sigmoid}};
 use indicatif::{MultiProgress, ProgressBar};
 
 use crate::{batcher::{LandmarkBatch, LandmarkBatcher}, constants::{NUM_LANDMARKS, SX, SY}, dataset::LandmarkDataset, model::Model};
@@ -22,6 +22,16 @@ pub fn loss_fn(output: Tensor<4>, target: Tensor<4>) -> Tensor<1> {
     let output = output.reshape([batch, SX, SY, NUM_LANDMARKS, 3]);
     let target = target.reshape([batch, SX, SY, NUM_LANDMARKS, 3]);
 
+    let pupil_weight = Tensor::<5>::from_floats(
+        TensorData::new(
+            (0..NUM_LANDMARKS)
+                .map(|i| if i >= NUM_LANDMARKS - 2 { 5.0f32 } else { 1.0f32 })
+                .collect::<Vec<f32>>(),
+                [1, 1, 1, NUM_LANDMARKS, 1]
+        ),
+        &output.device(),
+    );
+
     let output_offsets = output.clone().narrow(4, 0, 2);
     let target_offsets = target.clone().narrow(4, 0, 2);
     let output_conf = sigmoid(output.narrow(4, 2, 1));
@@ -32,6 +42,7 @@ pub fn loss_fn(output: Tensor<4>, target: Tensor<4>) -> Tensor<1> {
     let offset_loss = (output_offsets - target_offsets)
         .square()
         .mul(target_conf.clone())
+        .mul(pupil_weight.clone())
         .sum()
         / num_positive.clone();
     
@@ -39,6 +50,7 @@ pub fn loss_fn(output: Tensor<4>, target: Tensor<4>) -> Tensor<1> {
     let conf_loss = (output_conf - target_conf)
         .square()
         .mul(conf_weight)
+        .mul(pupil_weight)
         .sum()
         / num_positive;
 
@@ -69,7 +81,7 @@ pub fn train(config: TrainingConfig) {
     let mut optim = AdamWConfig::new().init();
 
     let mut warmup_scheduler = LinearLrSchedulerConfig::new(config.learning_rate * 0.1, config.learning_rate, config.warmup_epochs).init().expect("Invalid learning rate for warmup scheduler config.");
-    let mut scheduler = CosineAnnealingLrSchedulerConfig::new(config.learning_rate, config.max_epochs - config.warmup_epochs).init().expect("Invalid learning rate for scheduler config.");
+    let mut scheduler = CosineAnnealingLrSchedulerConfig::new(config.learning_rate, config.max_epochs - config.warmup_epochs).with_min_lr(config.learning_rate * 0.1).init().expect("Invalid learning rate for scheduler config.");
 
     let mut best_loss = f32::MAX;
 
