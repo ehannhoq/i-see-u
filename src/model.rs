@@ -5,6 +5,7 @@ use burn::{
         conv::{Conv2d, Conv2dConfig},
     },
     prelude::*,
+    tensor::activation::sigmoid,
 };
 
 use crate::constants::SX;
@@ -148,7 +149,15 @@ impl Model {
             x = block.forward(x);
         }
 
-        self.final_conv.forward(x).permute([0, 3, 2, 1])
+        let x = self.final_conv.forward(x).permute([0, 3, 2, 1]);
+
+        let [batch, _, _, _] = x.dims();
+        let x = x.reshape([batch, SX, SY, NUM_LANDMARKS, 3]);
+
+        let offsets = x.clone().narrow(4, 0, 2);
+        let conf = sigmoid(x.narrow(4, 2, 1));
+
+        Tensor::cat(vec![offsets, conf], 4).reshape([batch, SX, SY, NUM_LANDMARKS * 3])
     }
 }
 
@@ -191,7 +200,7 @@ pub fn decode(output: &[f32]) -> Vec<Option<[f32; 2]>> {
                 .max_by(|a, b| a.1.total_cmp(&b.1))
                 .unwrap();
 
-            if conf <= 0.0 {
+            if conf <= 0.5 {
                 return None;
             }
 

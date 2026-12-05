@@ -1,6 +1,6 @@
 use std::{path::Path, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::Instant};
 
-use burn::{Tensor, data::{dataloader::DataLoaderBuilder, dataset::{Dataset, transform::PartialDataset}}, lr_scheduler::{cosine::CosineAnnealingLrSchedulerConfig, linear::LinearLrSchedulerConfig}, module::Module, optim::{AdamWConfig, GradientsParams}, tensor::{Device, TensorData, activation::sigmoid}};
+use burn::{Tensor, data::{dataloader::DataLoaderBuilder, dataset::{Dataset, transform::PartialDataset}}, lr_scheduler::{cosine::CosineAnnealingLrSchedulerConfig, linear::LinearLrSchedulerConfig}, module::Module, optim::{AdamWConfig, GradientsParams}, tensor::{Device, TensorData}};
 use indicatif::{MultiProgress, ProgressBar};
 
 use crate::{batcher::{LandmarkBatch, LandmarkBatcher}, constants::{NUM_LANDMARKS, SX, SY}, dataset::LandmarkDataset, model::Model};
@@ -34,7 +34,7 @@ pub fn loss_fn(output: Tensor<4>, target: Tensor<4>) -> Tensor<1> {
 
     let output_offsets = output.clone().narrow(4, 0, 2);
     let target_offsets = target.clone().narrow(4, 0, 2);
-    let output_conf = sigmoid(output.narrow(4, 2, 1));
+    let output_conf = output.narrow(4, 2, 1);
     let target_conf = target.narrow(4, 2, 1);
 
     let num_positive = target_conf.clone().sum().clamp_min(1.0);
